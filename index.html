@@ -45,6 +45,7 @@ tr.skurow td:first-child{padding-left:26px;color:var(--mut);font-weight:400}
 @keyframes sp{to{transform:rotate(360deg)}}
 .err{background:#2a1a1a;border:1px solid var(--bad);color:#f0a9a9;border-radius:9px;padding:14px;font-size:13px;margin-top:16px}
 @media(max-width:980px){.kpis{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:600px){.wrap{padding:12px}h1{font-size:17px}.kpis{grid-template-columns:repeat(2,1fr);gap:8px}.card{padding:10px 11px}.card .big{font-size:18px}.card .lab{font-size:10px}.controls{gap:6px}.seglab{margin-right:0}.seg button{padding:6px 9px;font-size:11.5px}header{align-items:flex-start}.section h2{font-size:12px;padding:10px 12px}th,td{padding:6px 8px}}
 </style></head>
 <body><div class="wrap">
 <header>
@@ -62,6 +63,8 @@ tr.skurow td:first-child{padding-left:26px;color:var(--mut);font-weight:400}
   <div class="seg" id="brandSeg"><button data-b="ALL" class="on">Nat Habit</button><button data-b="WPC">WPC</button><button data-b="Baby">Baby</button></div>
   <span class="seglab" style="margin-left:8px">Channel</span>
   <div class="seg" id="orSeg"><button data-o="ALL" class="on">All</button><button data-o="OR">OR only</button><button data-o="DF">Exclude OR</button></div>
+  <span class="seglab" style="margin-left:8px">By</span>
+  <div class="seg" id="viewSeg"><button data-v="cat" class="on">Category</button><button data-v="sku">SKU</button></div>
 </div>
 <div id="overview">
   <div class="kpis" id="kpis"></div>
@@ -80,15 +83,23 @@ tr.skurow td:first-child{padding-left:26px;color:var(--mut);font-weight:400}
   </div>
   <div class="section">
     <h2>Category totals — actual vs target vs L3M</h2>
-    <table id="deepCatTbl"><thead><tr><th>Metric</th><th>Actual</th><th>Target</th><th>Ach</th><th>L3M</th><th>vs L3M</th></tr></thead><tbody></tbody></table>
+    <table id="deepCatTbl"><thead><tr><th>Metric</th><th>Actual</th><th>Target</th><th>Ach %</th><th>L3M avg</th><th>&Delta; L3M</th><th>Last Mo</th><th>&Delta; LM</th></tr></thead><tbody></tbody></table>
   </div>
-  <div class="controls" style="margin:14px 0 0"><span class="seglab">SKU breakdown by</span><div class="seg" id="metricSeg" style="flex-wrap:wrap"></div></div>
   <div class="section">
-    <h2 id="skuH2">SKU-level</h2>
-    <table id="deepTbl" style="min-width:720px"><thead><tr id="deepHdr"></tr></thead><tbody></tbody></table>
+    <h2>SKU breakdown</h2>
+    <table id="deepTbl" style="min-width:960px"><thead><tr id="deepGrp"></tr><tr id="deepHdr"></tr></thead><tbody></tbody></table>
+  </div>
   </div>
   <div class="note">ROAS = MRP Revenue ÷ Ad Spend. Ratios (CTR, ATC%, CVR, CPC, ROAS) are from raw totals — unaffected by DRR/Overall. Counts &amp; money follow the view toggle. Ach = actual vs target (for CPC, lower is better).</div>
 </div>
+</div>
+
+<div id="roasModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;padding:16px;overflow:auto" onclick="if(event.target==this)closeRoasModal()">
+  <div style="max-width:560px;margin:40px auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b>ROAS — month-wise</b><button class="backbtn" onclick="closeRoasModal()">&#10005;</button></div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:6px 8px;border-bottom:2px solid var(--line);color:var(--mut)">Month</th><th style="text-align:right;padding:6px 8px;border-bottom:2px solid var(--line);color:var(--mut)">MRP Rev</th><th style="text-align:right;padding:6px 8px;border-bottom:2px solid var(--line);color:var(--mut)">Spend</th><th style="text-align:right;padding:6px 8px;border-bottom:2px solid var(--line);color:var(--mut)">ROAS</th></tr></thead><tbody id="roasModalBody"></tbody></table>
+    <div class="note">WPC spend = 21% of MRP (PLA is inside the 21%). Baby spend = PLA only. Current month is to-date.</div>
+  </div>
 </div>
 
 <script>
@@ -219,14 +230,20 @@ function runEngine(T){
   if(!L3_DAYS)L3_DAYS=91;
   const L3_MONTHS=L3.length||3;
   const l3mAds=agg(histAdsRows.filter(r=>r.dt&&L3set.has(ymKey(r.dt))));
+  // ---- Last Month = most recent complete month ----
+  const LM=L3.length?L3[L3.length-1]:null;
+  let LM_DAYS=30; if(LM){const[y,mo]=LM.split('-').map(Number);LM_DAYS=daysInMonth(y,mo-1);}
+  const lmAds=LM?agg(histAdsRows.filter(r=>r.dt&&ymKey(r.dt)==LM)):{};
 
   // ---- L3M sales (past sales, SP based) filtered to L3 months ----
   const ps=T.pastsales, ph=ps[0];
   const pi={m:idx(ph,['Month']),sku:idx(ph,['SKU Code']),u:idx(ph,['Actual Quantity']),rev:idx(ph,['Revenue - Actual SP'])};
-  const l3mSales={};
+  const l3mSales={},lmSales={};
   for(let i=1;i<ps.length;i++){const r=ps[i];if(!r||!r[pi.sku])continue;const d=parseDate(r[pi.m]);const k=d?ymKey(d):null;
+    const nh=resolve(r[pi.sku]);if(nh==null)continue;const q=num(r[pi.u]),rv=num(r[pi.rev]);
+    if(LM&&k==LM){const sm=lmSales[nh]||(lmSales[nh]={u:0,rev:0});sm.u+=q;sm.rev+=rv;}
     if(k&&L3set.size&&!L3set.has(k))continue;
-    const nh=resolve(r[pi.sku]);if(nh==null)continue;const s=l3mSales[nh]||(l3mSales[nh]={u:0,rev:0});s.u+=num(r[pi.u]);s.rev+=num(r[pi.rev]);}
+    const s=l3mSales[nh]||(l3mSales[nh]={u:0,rev:0});s.u+=q;s.rev+=rv;}
 
   // ---- assemble ----
   const skusSet=new Set([...Object.keys(cur),...Object.keys(tgt),...Object.keys(l3mSales)]);
@@ -239,7 +256,9 @@ function runEngine(T){
       a_units:cc.units,a_df_units:cc.df_units,a_or_units:cc.or_units,a_sprev:cc.sprev,a_mrprev:cc.mrprev,
       a_spend:ca.sp,a_clicks:ca.ck,a_impr:ca.im,a_atc:ca.ac,a_orders:ca.od,a_adrev:ca.rev,
       t_units:t?t.u:null,t_sprev:t?t.rev:null,t_mrprev:t?t.mrprev:null,t_spend:t?t.pla:null,t_cpc:t?tcpc:null,t_clicks:t?tclicks:null,t_adunits:t?t.adu:null,
-      l_units:l?l.u:0,l_sprev:l?l.rev:0,l_mrprev:(l?l.u:0)*(sku_mrp[nh]||0),l_spend:la.sp,l_clicks:la.ck,l_impr:la.im,l_atc:la.ac,l_orders:la.od,l_adrev:la.rev});
+      l_units:l?l.u:0,l_sprev:l?l.rev:0,l_mrprev:(l?l.u:0)*(sku_mrp[nh]||0),l_spend:la.sp,l_clicks:la.ck,l_impr:la.im,l_atc:la.ac,l_orders:la.od,l_adrev:la.rev,
+      lm_units:(lmSales[nh]?lmSales[nh].u:0),lm_sprev:(lmSales[nh]?lmSales[nh].rev:0),lm_mrprev:(lmSales[nh]?lmSales[nh].u:0)*(sku_mrp[nh]||0),
+      lm_spend:(lmAds[nh]?lmAds[nh].sp:0),lm_clicks:(lmAds[nh]?lmAds[nh].ck:0),lm_impr:(lmAds[nh]?lmAds[nh].im:0),lm_atc:(lmAds[nh]?lmAds[nh].ac:0),lm_orders:(lmAds[nh]?lmAds[nh].od:0),lm_adrev:(lmAds[nh]?lmAds[nh].rev:0)});
   });
   // ---- WPC 21% marketing rule: Merch(Display) spend = 21% of WPC MRP Rev − WPC PLA spend (WPC only; Baby has none) ----
   const MERCH_RATE=0.21;
@@ -248,19 +267,26 @@ function runEngine(T){
   const wpc_pla=wpc.reduce((a,r)=>a+(r.a_spend||0),0);
   const wpc_committed=MERCH_RATE*wpc_mrprev;
   const wpc_merch=Math.max(0,wpc_committed-wpc_pla);
+  // ---- monthly breakdown (L3 months + current) for ROAS drill. 21% = total bill (PLA is inside it) ----
+  const monMap={};
+  const addMon=(ym,br,mrp,pla)=>{const m=monMap[ym]||(monMap[ym]={mrp_all:0,mrp_wpc:0,pla_all:0,pla_wpc:0});m.mrp_all+=mrp;m.pla_all+=pla;if(br=='WPC'){m.mrp_wpc+=mrp;m.pla_wpc+=pla;}};
+  for(let i=1;i<ps.length;i++){const r=ps[i];if(!r||!r[pi.sku])continue;const d=parseDate(r[pi.m]);const k=d?ymKey(d):null;if(!k||!L3set.has(k))continue;const nh=resolve(r[pi.sku]);if(nh==null)continue;addMon(k,brand(nh),num(r[pi.u])*(sku_mrp[nh]||0),0);}
+  histAdsRows.forEach(r=>{if(!r.dt)return;const k=ymKey(r.dt);if(!L3set.has(k))return;addMon(k,brand(r.nh),0,r.sp);});
+  out.forEach(r=>addMon(curYM,r.brand,r.a_mrprev||0,r.a_spend||0));
+  const monthly=[...L3,curYM].map(ym=>{const m=monMap[ym]||{mrp_all:0,mrp_wpc:0,pla_all:0,pla_wpc:0};const merch=Math.max(0,MERCH_RATE*m.mrp_wpc-m.pla_wpc);const spend=m.pla_all+merch;return {month:ym,current:ym==curYM,mrprev:m.mrp_all,pla:m.pla_all,merch,spend,roas:spend?m.mrp_all/spend:0};});
   const summary={month:curYM,days_in_month:DIM,days_elapsed:days_elapsed,l3m_days:L3_DAYS,l3m_months:L3_MONTHS,
     l3m_window:L3.join(', '),df_days:maxDate?(maxDate.getFullYear()+'-'+String(maxDate.getMonth()+1).padStart(2,'0')+'-'+String(maxDate.getDate()).padStart(2,'0')):'—',
     n_skus:out.length,n_or_skus:or_set.size,df_unmapped:df_unmapped,
-    merch_rate:MERCH_RATE,wpc_mrprev,wpc_pla,wpc_committed,wpc_merch};
+    merch_rate:MERCH_RATE,wpc_mrprev,wpc_pla,wpc_committed,wpc_merch,lm_days:LM_DAYS,lm_month:LM,monthly:monthly};
   return {summary,skus:out};
 }
 
 // ================= UI =================
-let D=null,SUM=null,EL=0,DIM=31,L3=91,L3M=3;
-let mode="DRR",brand="ALL",orf="ALL",sortK="a_sprev",sortDir=-1,openCats={};
+let D=null,SUM=null,EL=0,DIM=31,L3=91,L3M=3,LMD=30;
+let mode="DRR",brand="ALL",orf="ALL",sortK="a_sprev",sortDir=-1,openCats={},viewMode="cat";
 const nf=n=>Math.round(n).toLocaleString('en-IN');
 const f1=n=>(Math.round(n*10)/10).toLocaleString('en-IN',{minimumFractionDigits:1,maximumFractionDigits:1});
-function conv(v,kind){if(v==null)return null;if(mode=="DRR"){if(kind=='actual')return v/EL;if(kind=='target')return v/DIM;if(kind=='l3m')return v/L3;}else{if(kind=='l3m')return v/L3M;return v;}return v;}
+function conv(v,kind){if(v==null)return null;if(mode=="DRR"){if(kind=='actual')return v/EL;if(kind=='target')return v/DIM;if(kind=='l3m')return v/L3;if(kind=='lm')return v/LMD;}else{if(kind=='l3m')return v/L3M;return v;}return v;}
 function filt(){return D.skus.filter(r=>{if(brand!="ALL"&&r.brand!=brand)return false;if(orf=="OR"&&!r.is_or)return false;if(orf=="DF"&&r.is_or)return false;return(r.a_units||r.a_sprev||r.a_spend||r.t_units);});}
 const S=(rs,k)=>rs.reduce((a,r)=>a+(r[k]||0),0);
 const achC=p=>p>=100?'up':(p>=80?'mid':'down');
@@ -288,8 +314,10 @@ function cards(){const rs=filt();
     const low=!!d.cpc; // lower is better for CPC; higher for x-ratios
     const fmt=x=>x==null?'—':(d.cpc?'₹'+f1(x):(d.x?f1(x)+'×':nf(x)));
     let ach=t?`<span class="ach ${achC(low?(t/a*100):(a/t*100))}">${nf(low?(t/a*100):(a/t*100))}%</span>`:'<span style="color:var(--mut)">—</span>';
-    let lc=l?(low?`<span class="${a<=l?'up':'down'}">${nf(l/a*100)}%</span>`:`<span class="${a>=l?'up':'down'}">${nf(a/l*100)}%</span>`):'';
-    html+=`<div class="card"><div class="lab">${d.lab}</div><div class="big">${fmt(a)}</div><div class="row"><span>Plan ${fmt(t)}</span><span>${ach}</span></div><div class="row"><span>L3M ${fmt(l)}</span><span>${lc}</span></div></div>`;}
+    let lc='';if(l){const ch=(a/l-1)*100,good=low?ch<=0:ch>=0;lc=`<span class="${good?'up':'down'}">${ch>=0?'+':''}${nf(ch)}%</span>`;}
+    const clk=d.roas?' style="cursor:pointer" onclick="openRoasModal()" title="Click for month-wise ROAS"':'';
+    const lab=d.roas?d.lab+' <span style="color:var(--accent);font-size:10px">months &#8250;</span>':d.lab;
+    html+=`<div class="card"${clk}><div class="lab">${lab}</div><div class="big">${fmt(a)}</div><div class="row"><span>Plan ${fmt(t)}</span><span>${ach}</span></div><div class="row"><span>L3M ${fmt(l)}</span><span>${lc}</span></div></div>`;}
   document.getElementById('kpis').innerHTML=html;}
 const METRICS=[['Units','a_units','t_units','l_units',false,true],['SP Rev ₹','a_sprev','t_sprev','l_sprev',true,false],['Clicks','a_clicks','t_clicks','l_clicks',false,false],['Spend ₹','a_spend','t_spend','l_spend',true,false]];
 function buildHead(){let g='<th></th>',h=`<th data-k="name" class="${sortK=='name'?'sorted':''}">Category / SKU</th>`;
@@ -300,63 +328,89 @@ function cv(raw,kind,money){const v=conv(raw,kind);return v==null?'—':nf(v);}
 function deltaCell(a,t){if(t==null)return '<span style="color:var(--mut)">—</span>';const d=conv(a,'actual')-conv(t,'target');return `<span class="${d>=0?'up':'down'}">${d>=0?'+':''}${nf(d)}</span>`;}
 function sval(o,sk){if(sk=='delta_units')return conv(o.a_units,'actual')-conv(o.t_units||0,'target');return o[sk]||0;}
 function mcells(o){let h='';METRICS.forEach(m=>{const[_,ak,tk,lk,money,dl]=m;h+=`<td class="colsep">${cv(o[ak],'actual',money)}</td><td>${o[tk]!=null?cv(o[tk],'target',money):'—'}</td><td>${achCell(o[ak],o[tk])}</td>${dl?`<td>${deltaCell(o[ak],o[tk])}</td>`:''}<td>${lk&&o[lk]!=null?cv(o[lk],'l3m',money):'—'}</td>`;});return h;}
-function render(){cards();buildHead();const rs=filt();const cats={};rs.forEach(r=>{(cats[r.category]=cats[r.category]||[]).push(r)});
-  const KEYS=['a_units','t_units','l_units','a_sprev','t_sprev','l_sprev','a_clicks','t_clicks','l_clicks','a_spend','t_spend','l_spend'];
-  let rows=Object.entries(cats).map(([c,arr])=>{const o={name:c,skus:arr};KEYS.forEach(k=>o[k]=arr.reduce((s,r)=>s+(r[k]||0),0));return o;});
-  const sk=sortK;rows.sort((x,y)=>sk=='name'?sortDir*x.name.localeCompare(y.name):sortDir*(sval(x,sk)-sval(y,sk)));
+function render(){cards();buildHead();const rs=filt();
   const tb=document.querySelector('#catTbl tbody');tb.innerHTML='';
-  rows.forEach(o=>{const tr=document.createElement('tr');tr.className='catrow';tr.innerHTML=`<td>${o.name} <span style="color:var(--accent)">→</span></td>`+mcells(o);tr.onclick=()=>openDeep(o.name);tb.appendChild(tr);});
+  const sk=sortK;
+  document.querySelector('#catTbl thead tr#hdrRow th').innerHTML = viewMode=='sku'?'SKU':'Category';
+  if(viewMode=='sku'){
+    let rows=rs.slice().sort((x,y)=>sk=='name'?sortDir*x.nh_sku.localeCompare(y.nh_sku):sortDir*(sval(x,sk)-sval(y,sk)));
+    rows.forEach(r=>{const tr=document.createElement('tr');tr.className='skurow';tr.innerHTML=`<td>${r.nh_sku}<span class="tag ${r.is_or?'or':''}">${r.is_or?'OR':r.brand}</span></td>`+mcells(r);tr.onclick=()=>openDeep(r.category);tb.appendChild(tr);});
+  } else {
+    const cats={};rs.forEach(r=>{(cats[r.category]=cats[r.category]||[]).push(r)});
+    const KEYS=['a_units','t_units','l_units','a_sprev','t_sprev','l_sprev','a_clicks','t_clicks','l_clicks','a_spend','t_spend','l_spend'];
+    let rows=Object.entries(cats).map(([c,arr])=>{const o={name:c,skus:arr};KEYS.forEach(k=>o[k]=arr.reduce((s,r)=>s+(r[k]||0),0));return o;});
+    rows.sort((x,y)=>sk=='name'?sortDir*x.name.localeCompare(y.name):sortDir*(sval(x,sk)-sval(y,sk)));
+    rows.forEach(o=>{const tr=document.createElement('tr');tr.className='catrow';tr.innerHTML=`<td>${o.name} <span style="color:var(--accent)">→</span></td>`+mcells(o);tr.onclick=()=>openDeep(o.name);tb.appendChild(tr);});
+  }
   const u=SUM.df_unmapped||{},keys=Object.keys(u);
   document.getElementById('flags').innerHTML=keys.length?`<div class="flag"><b>⚑ ${keys.length} SKU with sales but missing from Master:</b> ${keys.map(k=>`${k} (${nf(u[k])} units)`).join(', ')} — add to Product Master.</div>`:'';}
 // ================= AD DEEP-DIVE (compare vs target & L3M) =================
-let deepCat=null, deepMetric='spend', deepRole='actual', deepDir=-1;
+let deepCat=null, deepSort=-1, deepDir=-1; // deepSort = SKU column index (-1 = default Spend)
 const pct=(n,d)=>d?n/d*100:0, rat=(n,d)=>d?n/d:0;
+// Category totals comparison rows (actual vs target vs L3M)
 const AD=[
- {k:'impr',lab:'Impressions',kind:'count',a:o=>o.a_impr||0,t:null,l:o=>o.l_impr||0},
- {k:'clicks',lab:'Clicks',kind:'count',a:o=>o.a_clicks||0,t:o=>o.t_clicks,l:o=>o.l_clicks||0},
- {k:'ctr',lab:'CTR %',kind:'pct',a:o=>pct(o.a_clicks,o.a_impr),t:null,l:o=>pct(o.l_clicks,o.l_impr)},
- {k:'atc',lab:'ATC %',kind:'pct',a:o=>pct(o.a_atc,o.a_clicks),t:null,l:o=>pct(o.l_atc,o.l_clicks)},
- {k:'cvr',lab:'CVR %',kind:'pct',a:o=>pct(o.a_orders,o.a_clicks),t:null,l:o=>pct(o.l_orders,o.l_clicks)},
- {k:'cpc',lab:'CPC ₹',kind:'cpc',low:1,a:o=>rat(o.a_spend,o.a_clicks),t:o=>rat(o.t_spend,o.t_clicks),l:o=>rat(o.l_spend,o.l_clicks)},
- {k:'adord',lab:'Ad Orders',kind:'count',a:o=>o.a_orders||0,t:o=>o.t_adunits,l:o=>o.l_orders||0},
- {k:'spend',lab:'Ad Spend ₹',kind:'money',a:o=>o.a_spend||0,t:o=>o.t_spend,l:o=>o.l_spend||0},
- {k:'mrprev',lab:'MRP Rev ₹',kind:'money',a:o=>o.a_mrprev||0,t:o=>o.t_mrprev,l:o=>o.l_mrprev||0},
- {k:'roas',lab:'ROAS',kind:'roas',a:o=>rat(o.a_mrprev,o.a_spend),t:o=>rat(o.t_mrprev,o.t_spend),l:o=>rat(o.l_mrprev,o.l_spend)},
+ {k:'units',lab:'Units',kind:'count',a:o=>o.a_units||0,t:o=>o.t_units,l:o=>o.l_units||0,lm:o=>o.lm_units||0},
+ {k:'mrprev',lab:'MRP Rev ₹',kind:'money',a:o=>o.a_mrprev||0,t:o=>o.t_mrprev,l:o=>o.l_mrprev||0,lm:o=>o.lm_mrprev||0},
+ {k:'sprev',lab:'SP Rev ₹',kind:'money',a:o=>o.a_sprev||0,t:o=>o.t_sprev,l:o=>o.l_sprev||0,lm:o=>o.lm_sprev||0},
+ {k:'impr',lab:'Impressions',kind:'count',a:o=>o.a_impr||0,t:null,l:o=>o.l_impr||0,lm:o=>o.lm_impr||0},
+ {k:'clicks',lab:'Clicks',kind:'count',a:o=>o.a_clicks||0,t:o=>o.t_clicks,l:o=>o.l_clicks||0,lm:o=>o.lm_clicks||0},
+ {k:'ctr',lab:'\u2003CTR %',kind:'pct',a:o=>pct(o.a_clicks,o.a_impr),t:null,l:o=>pct(o.l_clicks,o.l_impr),lm:o=>pct(o.lm_clicks,o.lm_impr)},
+ {k:'adord',lab:'Ad Orders',kind:'count',a:o=>o.a_orders||0,t:o=>o.t_adunits,l:o=>o.l_orders||0,lm:o=>o.lm_orders||0},
+ {k:'cvr',lab:'\u2003CVR %',kind:'pct',a:o=>pct(o.a_orders,o.a_clicks),t:null,l:o=>pct(o.l_orders,o.l_clicks),lm:o=>pct(o.lm_orders,o.lm_clicks)},
+ {k:'a2c',lab:'A2C %',kind:'pct',a:o=>pct(o.a_atc,o.a_clicks),t:null,l:o=>pct(o.l_atc,o.l_clicks),lm:o=>pct(o.lm_atc,o.lm_clicks)},
+ {k:'spend',lab:'Ad Spend ₹',kind:'money',a:o=>o.a_spend||0,t:o=>o.t_spend,l:o=>o.l_spend||0,lm:o=>o.lm_spend||0},
+ {k:'cpc',lab:'CPC ₹',kind:'cpc',low:1,a:o=>rat(o.a_spend,o.a_clicks),t:o=>rat(o.t_spend,o.t_clicks),l:o=>rat(o.l_spend,o.l_clicks),lm:o=>rat(o.lm_spend,o.lm_clicks)},
+ {k:'roas',lab:'ROAS',kind:'roas',a:o=>rat(o.a_mrprev,o.a_spend),t:o=>rat(o.t_mrprev,o.t_spend),l:o=>rat(o.l_mrprev,o.l_spend),lm:o=>rat(o.lm_mrprev,o.lm_spend)},
 ];
-function dval(def,o,role){let raw=role=='actual'?def.a(o):role=='target'?(def.t?def.t(o):null):def.l(o);
+// SKU breakdown columns (grouped): Sales | Advertising | Spend
+const SKUGROUPS=[['Sales',3],['Advertising',5],['Spend',2]];
+const SKUCOLS=[
+ {lab:'Units',get:o=>o.a_units||0,fmt:'count'},
+ {lab:'MRP Rev',get:o=>o.a_mrprev||0,fmt:'money'},
+ {lab:'SP Rev',get:o=>o.a_sprev||0,fmt:'money'},
+ {lab:'Impr',get:o=>o.a_impr||0,fmt:'count'},
+ {lab:'Clicks',get:o=>o.a_clicks||0,fmt:'count'},
+ {lab:'Orders',get:o=>o.a_orders||0,fmt:'count'},
+ {lab:'CTR%',get:o=>pct(o.a_clicks,o.a_impr),fmt:'pct'},
+ {lab:'CVR%',get:o=>pct(o.a_orders,o.a_clicks),fmt:'pct'},
+ {lab:'Spend',get:o=>o.a_spend||0,fmt:'money'},
+ {lab:'CPC',get:o=>rat(o.a_spend,o.a_clicks),fmt:'cpc'},
+];
+function skFmt(v,fmt){return fmt=='money'?'₹'+nf(conv(v,'actual')):fmt=='count'?nf(conv(v,'actual')):fmt=='pct'?f1(v)+'%':'₹'+f1(v);}
+function dval(def,o,role){let raw=role=='actual'?def.a(o):role=='target'?(def.t?def.t(o):null):role=='lm'?(def.lm?def.lm(o):null):def.l(o);
   if(raw==null)return null; if(role=='target'&&!raw&&(def.kind=='cpc'||def.kind=='roas'||def.kind=='money'||def.kind=='count'))return null;
   if(def.kind=='pct'||def.kind=='roas'||def.kind=='cpc')return raw; return conv(raw,role);}
 function dfmt(def,v){if(v==null)return '—';if(def.kind=='pct')return f1(v)+'%';if(def.kind=='roas')return f1(v)+'×';if(def.kind=='cpc')return '₹'+f1(v);if(def.kind=='money')return '₹'+nf(v);return nf(v);}
-function achP(def,o){if(!def.t)return null;const a=def.a(o),t=def.t(o);if(!t||!a)return null;return def.low?t/a*100:a/t*100;}
-function vsP(def,o){const a=def.a(o),l=def.l(o);if(!l||!a)return null;return def.low?l/a*100:a/l*100;}
+function achP(def,o){if(!def.t)return null;const A=dval(def,o,'actual'),T=dval(def,o,'target');if(A==null||T==null||!T)return null;return def.low?T/A*100:A/T*100;}
+function growth(def,o,role){const A=dval(def,o,'actual'),B=dval(def,o,role);if(A==null||B==null||!B)return null;return (A/B-1)*100;}
 function achHtml(p){return p==null?'<span style="color:var(--mut)">—</span>':`<span class="ach ${achC(p)}">${nf(p)}%</span>`;}
-function vsHtml(p){return p==null?'<span style="color:var(--mut)">—</span>':`<span class="${p>=100?'up':'down'}">${nf(p)}%</span>`;}
-function deepAgg(rows){const a={};['a_impr','a_clicks','a_atc','a_orders','a_spend','a_mrprev','t_clicks','t_spend','t_mrprev','t_adunits','l_impr','l_clicks','l_atc','l_orders','l_spend','l_mrprev'].forEach(k=>a[k]=rows.reduce((s,r)=>s+(r[k]||0),0));return a;}
+function vsHtml(p,low){if(p==null)return '<span style="color:var(--mut)">—</span>';const good=low?p<=0:p>=0;return `<span class="${good?'up':'down'}">${p>=0?'+':''}${nf(p)}%</span>`;}
+function deepAgg(rows){const a={};['a_units','a_sprev','a_mrprev','a_impr','a_clicks','a_atc','a_orders','a_spend','t_units','t_sprev','t_mrprev','t_clicks','t_spend','t_adunits','l_units','l_sprev','l_mrprev','l_impr','l_clicks','l_atc','l_orders','l_spend','lm_units','lm_sprev','lm_mrprev','lm_impr','lm_clicks','lm_atc','lm_orders','lm_spend'].forEach(k=>a[k]=rows.reduce((s,r)=>s+(r[k]||0),0));return a;}
 function openDeep(cat){deepCat=cat;document.getElementById('overview').style.display='none';document.getElementById('deep').style.display='block';window.scrollTo(0,0);renderDeep();}
 function closeDeep(){deepCat=null;document.getElementById('deep').style.display='none';document.getElementById('overview').style.display='block';}
+function openRoasModal(){const b=document.getElementById('roasModalBody');const bd='border-bottom:1px solid var(--line)';b.innerHTML=(SUM.monthly||[]).map(m=>`<tr${m.current?' style="color:var(--accent);font-weight:600"':''}><td style="text-align:left;padding:6px 8px;${bd}">${m.month}${m.current?' · MTD':''}</td><td style="text-align:right;padding:6px 8px;${bd}">₹${nf(m.mrprev)}</td><td style="text-align:right;padding:6px 8px;${bd}">₹${nf(m.spend)}</td><td style="text-align:right;padding:6px 8px;${bd}">${f1(m.roas)}×</td></tr>`).join('');document.getElementById('roasModal').style.display='block';}
+function closeRoasModal(){document.getElementById('roasModal').style.display='none';}
 function renderDeep(){
   if(!deepCat)return;
   const rs=filt().filter(r=>r.category==deepCat);
   const A=deepAgg(rs);
-  document.getElementById('deepTitle').textContent=deepCat+' — Ad Deep-Dive · '+rs.length+' SKUs';
-  // category totals: every metric vs target & L3M
+  document.getElementById('deepTitle').textContent=deepCat+' — Deep-Dive · '+rs.length+' SKUs';
   let ct='';
-  AD.forEach(d=>{ct+=`<tr><td>${d.lab}</td><td>${dfmt(d,dval(d,A,'actual'))}</td><td>${dfmt(d,dval(d,A,'target'))}</td><td>${achHtml(achP(d,A))}</td><td>${dfmt(d,dval(d,A,'l3m'))}</td><td>${vsHtml(vsP(d,A))}</td></tr>`;});
+  AD.forEach(d=>{ct+=`<tr><td>${d.lab}</td><td>${dfmt(d,dval(d,A,'actual'))}</td><td>${dfmt(d,dval(d,A,'target'))}</td><td>${achHtml(achP(d,A))}</td><td>${dfmt(d,dval(d,A,'l3m'))}</td><td>${vsHtml(growth(d,A,'l3m'),d.low)}</td><td>${dfmt(d,dval(d,A,'lm'))}</td><td>${vsHtml(growth(d,A,'lm'),d.low)}</td></tr>`;});
   document.querySelector('#deepCatTbl tbody').innerHTML=ct;
-  // metric selector
-  document.getElementById('metricSeg').innerHTML=AD.map(d=>`<button data-k="${d.k}" class="${d.k==deepMetric?'on':''}">${d.lab}</button>`).join('');
-  document.querySelectorAll('#metricSeg button').forEach(b=>b.onclick=()=>{deepMetric=b.dataset.k;renderDeep();});
-  // SKU table for the selected metric
-  const def=AD.find(d=>d.k==deepMetric);
-  document.getElementById('skuH2').textContent='SKU-level — '+def.lab;
-  const cols=[['SKU',null],['Actual','actual'],['Target','target'],['Ach',null],['L3M','l3m'],['vs L3M',null]];
-  document.getElementById('deepHdr').innerHTML=cols.map(c=>`<th class="${c[1]&&deepRole==c[1]?'sorted':''}" ${c[1]?`data-role="${c[1]}"`:''}>${c[0]}</th>`).join('');
-  document.querySelectorAll('#deepHdr th[data-role]').forEach(th=>th.onclick=()=>{const r=th.dataset.role;if(deepRole==r)deepDir*=-1;else{deepRole=r;deepDir=-1}renderDeep();});
-  const getRaw=(o,role)=>role=='actual'?def.a(o):role=='target'?(def.t?def.t(o):0):def.l(o);
-  const rows=rs.slice().sort((x,y)=>deepDir*(((getRaw(x,deepRole))||0)-((getRaw(y,deepRole))||0)));
+  // SKU breakdown — one structured grouped table
+  const gstart=new Set();let acc=0;SKUGROUPS.forEach(gr=>{gstart.add(acc);acc+=gr[1];});
+  let g='<th></th>';SKUGROUPS.forEach(gr=>g+=`<th class="grp colsep" colspan="${gr[1]}">${gr[0]}</th>`);
+  document.getElementById('deepGrp').innerHTML=g;
+  const sortIdx=deepSort<0?8:deepSort;
+  let hh='<th data-i="-1">SKU</th>';SKUCOLS.forEach((c,i)=>{hh+=`<th class="${gstart.has(i)?'colsep ':''}${sortIdx==i?'sorted':''}" data-i="${i}">${c.lab}</th>`;});
+  document.getElementById('deepHdr').innerHTML=hh;
+  document.querySelectorAll('#deepHdr th[data-i]').forEach(th=>th.onclick=()=>{const i=+th.dataset.i;if(i<0)return;if(deepSort==i)deepDir*=-1;else{deepSort=i;deepDir=-1}renderDeep();});
+  const rows=rs.slice().sort((x,y)=>deepDir*((SKUCOLS[sortIdx].get(x)||0)-(SKUCOLS[sortIdx].get(y)||0)));
   const tb=document.querySelector('#deepTbl tbody');tb.innerHTML='';
-  rows.forEach(r=>{tb.insertAdjacentHTML('beforeend',
-    `<tr class="skurow"><td>${r.nh_sku}<span class="tag ${r.is_or?'or':''}">${r.is_or?'OR':r.brand}</span></td><td>${dfmt(def,dval(def,r,'actual'))}</td><td>${dfmt(def,dval(def,r,'target'))}</td><td>${achHtml(achP(def,r))}</td><td>${dfmt(def,dval(def,r,'l3m'))}</td><td>${vsHtml(vsP(def,r))}</td></tr>`);});
+  rows.forEach(r=>{let h=`<td>${r.nh_sku}<span class="tag ${r.is_or?'or':''}">${r.is_or?'OR':r.brand}</span></td>`;
+    SKUCOLS.forEach((c,i)=>{h+=`<td class="${gstart.has(i)?'colsep':''}">${skFmt(c.get(r),c.fmt)}</td>`;});
+    const tr=document.createElement('tr');tr.className='skurow';tr.innerHTML=h;tb.appendChild(tr);});
 }
 function wire(id,set){document.querySelectorAll('#'+id+' button').forEach(b=>b.onclick=()=>{set(b);document.querySelectorAll('#'+id+' button').forEach(x=>x.classList.remove('on'));b.classList.add('on');render();if(deepCat)renderDeep();});}
 
@@ -370,13 +424,13 @@ async function boot(){
     const keys=Object.keys(SHEETS);
     const results=await Promise.all(keys.map(k=>fetchSheet(SHEETS[k])));
     const T={}; keys.forEach((k,i)=>T[k]=results[i]);
-    D=runEngine(T); SUM=D.summary; EL=SUM.days_elapsed||1; DIM=SUM.days_in_month; L3=SUM.l3m_days; L3M=SUM.l3m_months;
+    D=runEngine(T); SUM=D.summary; EL=SUM.days_elapsed||1; DIM=SUM.days_in_month; L3=SUM.l3m_days; L3M=SUM.l3m_months; LMD=SUM.lm_days||30;
     document.getElementById('stage').style.display='none';
     document.getElementById('app').style.display='block';
     document.getElementById('sub').textContent=`Month ${SUM.month} · day ${EL} of ${DIM} · ${SUM.n_skus} SKUs · ${SUM.n_or_skus} on OR · L3M ${SUM.l3m_window||''}`;
     document.getElementById('datapill').textContent=`live · data through ${SUM.df_days}`;
     document.getElementById('foot').textContent='Live from Google Drive — refresh or Reload to pull latest. Clicks target = PLA Spend ÷ CPC. DRR = per-day; Overall = totals (L3M = monthly avg). Revenue on SP basis. Ratios from raw totals.';
-    wire('modeSeg',b=>mode=b.dataset.m);wire('brandSeg',b=>brand=b.dataset.b);wire('orSeg',b=>orf=b.dataset.o);
+    wire('modeSeg',b=>mode=b.dataset.m);wire('brandSeg',b=>brand=b.dataset.b);wire('orSeg',b=>orf=b.dataset.o);wire('viewSeg',b=>viewMode=b.dataset.v);
     render();
   }catch(e){
     document.getElementById('stage').innerHTML=`<div class="err"><b>Could not read the data.</b><br>${e.message}<br><br>Make sure the Drive folder is shared as <b>Anyone with the link → Viewer</b> so the browser can read the sheets.</div>`;
